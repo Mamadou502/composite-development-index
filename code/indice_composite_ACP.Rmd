@@ -1,0 +1,964 @@
+---
+title: "Projet Final — Analyse des Données Multidimensionnelles"
+subtitle: "Construction d'un Indice Composite de Développement"
+author: "Ahamed MAMADOU ABDOUL KARIM"
+date: "`r format(Sys.Date(), '%d %B %Y')`"
+output:
+  word_document:
+    toc: true
+    toc_depth: 3
+    number_sections: true
+    fig_width: 5.5
+    fig_height: 3.2
+    fig_caption: true
+---
+
+```{r setup, include=FALSE}
+# ============================================================
+# CONFIGURATION GLOBALE DU DOCUMENT
+# echo    = FALSE : le code R n'apparaît PAS dans le Word
+# warning = FALSE : les avertissements sont masqués
+# message = FALSE : les messages de chargement sont masqués
+# ============================================================
+# afficher = TRUE  : rapport complet, avec tous les tableaux et graphiques
+# afficher = FALSE : version courte (rapport limité à 5 pages exigé par l'enseignant)
+afficher <- TRUE
+
+knitr::opts_chunk$set(
+  echo      = FALSE,
+  warning   = FALSE,
+  message   = FALSE,
+  fig.align = "center"
+)
+```
+
+```{r packages, include=FALSE}
+# ============================================================
+# INSTALLATION DES PACKAGES (décommenter si nécessaire)
+# ============================================================
+# install.packages("readxl",      repos = "https://cloud.r-project.org")
+# install.packages("dplyr",       repos = "https://cloud.r-project.org")
+# install.packages("tibble",      repos = "https://cloud.r-project.org")
+# install.packages("ggplot2",     repos = "https://cloud.r-project.org")
+# install.packages("knitr",       repos = "https://cloud.r-project.org")
+# install.packages("FactoMineR",  repos = "https://cloud.r-project.org")
+# install.packages("factoextra",  repos = "https://cloud.r-project.org")
+# install.packages("corrplot",    repos = "https://cloud.r-project.org")
+# install.packages("RColorBrewer",repos = "https://cloud.r-project.org")
+# install.packages("cluster",     repos = "https://cloud.r-project.org")
+# install.packages("MASS",        repos = "https://cloud.r-project.org")
+# install.packages("caret",       repos = "https://cloud.r-project.org")
+# install.packages("dendextend",  repos = "https://cloud.r-project.org")
+
+# ============================================================
+# CHARGEMENT DES PACKAGES
+# ============================================================
+
+# Manipulation et visualisation des données
+library(readxl)      # Lecture des fichiers Excel
+library(dplyr)       # Manipulation de données (tidyverse)
+library(tibble)      # Gestion des rownames
+library(ggplot2)     # Visualisations avancées
+library(knitr)       # Formatage des tableaux (kable)
+
+# Analyse factorielle
+library(FactoMineR)  # ACP, AFD, HCPC
+library(factoextra)  # Visualisation des résultats factoriels
+library(corrplot)    # Matrices de corrélation
+library(RColorBrewer)# Palettes de couleurs
+
+# Classification
+library(cluster)     # Silhouette, PAM
+
+# Analyse discriminante
+library(MASS)        # LDA (Linear Discriminant Analysis)
+library(caret)       # createDataPartition pour le split train/test
+```
+
+```{r chargement-donnees, include=FALSE}
+# ============================================================
+# CHARGEMENT ET PRÉPARATION DES DONNÉES
+# ============================================================
+
+# Importation du fichier Excel fourni par l'enseignant
+data <- read_excel("Projet_AS2_2026.xlsx", sheet = "TP1_ACP_F")
+
+# Mise des noms de pays comme index (rownames)
+data <- data %>%
+  remove_rownames() %>%
+  column_to_rownames(var = "Pays")
+
+# Sauvegarde de la variable qualitative Continent pour l'interprétation
+continent <- data$Continent
+
+# Extraction des 14 variables quantitatives uniquement (colonnes 1 à 14)
+data_quant <- data[, 1:14]
+
+# Vérification de l'absence de valeurs manquantes
+nb_na <- sum(is.na(data_quant))
+# Résultat : nb_na = 0 → aucune valeur manquante
+```
+
+```{r acp, include=FALSE}
+# ============================================================
+# QUESTION 1 — ANALYSE EN COMPOSANTES PRINCIPALES (ACP)
+# ============================================================
+
+# Réalisation de l'ACP avec standardisation (scale.unit = TRUE)
+# car les variables sont dans des unités différentes (%, taux, valeurs absolues)
+# ncp = 5 : on conserve les 5 premières composantes pour l'analyse
+res_acp <- PCA(
+  X          = data_quant,
+  scale.unit = TRUE,   # Standardisation : centrer-réduire chaque variable
+  graph      = FALSE,  # Ne pas afficher les graphiques automatiques
+  ncp        = 5       # Nombre de composantes à conserver
+)
+
+# --- Extraction des valeurs propres ---
+# res_acp$eig : matrice avec [valeur propre, % variance, % cumulé]
+lambda1   <- res_acp$eig[1, 1]  # Valeur propre de la Dim.1
+lambda2   <- res_acp$eig[2, 1]  # Valeur propre de la Dim.2
+var_axe1  <- round(res_acp$eig[1, 2], 1)  # % variance Dim.1
+var_axe2  <- round(res_acp$eig[2, 2], 1)  # % variance Dim.2
+var_cumul <- round(res_acp$eig[2, 3], 1)  # % variance cumulée Dim.1+2
+
+# --- Calcul des poids pour l'indice composite ---
+# Poids proportionnels aux valeurs propres (importance relative de chaque axe)
+w1 <- lambda1 / (lambda1 + lambda2)  # Poids de la Dim.1
+w2 <- lambda2 / (lambda1 + lambda2)  # Poids de la Dim.2
+```
+
+```{r indice-composite, include=FALSE}
+# ============================================================
+# QUESTION 2 — CONSTRUCTION DE L'INDICE COMPOSITE (IDES)
+# ============================================================
+
+# --- ÉTAPE 1 : Normalisation min-max des variables originales ---
+normalise <- function(x) {
+  (x - min(x, na.rm = TRUE)) / (max(x, na.rm = TRUE) - min(x, na.rm = TRUE))
+}
+
+data_norm <- as.data.frame(lapply(data_quant, normalise))
+rownames(data_norm) <- rownames(data_quant)
+
+# --- CORRECTION DU SENS DES VARIABLES ---
+# On identifie les variables négativement corrélées à Dim.1
+# en utilisant la position (index) et non le nom pour éviter les erreurs de correspondance
+signe_dim1 <- sign(res_acp$var$coord[, 1])
+noms_variables <- colnames(data_norm)
+
+for (i in seq_along(noms_variables)) {
+  if (!is.na(signe_dim1[i]) && signe_dim1[i] < 0) {
+    data_norm[, i] <- 1 - data_norm[, i]
+  }
+}
+
+# --- ÉTAPE 2 : Calcul des indices élémentaires par dimension ---
+contrib_var <- as.data.frame(res_acp$var$contrib)
+
+# Poids = contributions en proportions (toujours positifs, sens déjà corrigé ci-dessus)
+poids_axe1 <- contrib_var[, 1] / sum(contrib_var[, 1])
+poids_axe2 <- contrib_var[, 2] / sum(contrib_var[, 2])
+
+# Produit matriciel : data_norm (127x14) %*% poids (14x1) = vecteur (127x1)
+I_alpha1 <- as.numeric(as.matrix(data_norm) %*% poids_axe1)
+I_alpha2 <- as.numeric(as.matrix(data_norm) %*% poids_axe2)
+
+# --- ÉTAPE 3 : Calcul de l'indice brut (beta = 1) ---
+IC_brut        <- w1 * I_alpha1 + w2 * I_alpha2
+names(IC_brut) <- rownames(data_quant)
+
+# --- ÉTAPE 4 : Normalisation min-max de l'indice brut ---
+IC_norm        <- normalise(IC_brut)
+names(IC_norm) <- rownames(data_quant)
+
+# Assemblage du tableau de résultats final
+resultats <- data.frame(
+  Pays      = rownames(data_quant),
+  IC_brut   = round(IC_brut, 4),
+  IDES      = round(IC_norm, 4),
+  Continent = continent,
+  stringsAsFactors = FALSE
+) %>% arrange(desc(IDES))
+```
+
+```{r classification, include=FALSE}
+# ============================================================
+# QUESTION 4 — CLASSIFICATION ASCENDANTE HIÉRARCHIQUE (CAH)
+#              SUR LES COMPOSANTES PRINCIPALES DE L'ACP
+# ============================================================
+
+library(cluster)
+library(dendextend)
+
+# --- ÉTAPE 1 : Extraction des coordonnées des individus ---
+# res_acp$ind$coord contient les coordonnées des 127 pays sur les 5 dimensions
+# On se limite aux 2 premiers axes retenus en Question 1
+ind_coords <- res_acp$ind$coord[, 1:2]
+
+# --- ÉTAPE 2 : Standardisation des coordonnées ---
+# On standardise pour que les deux axes aient le même poids dans le calcul des distances
+ind_coords <- scale(ind_coords)
+
+# --- ÉTAPE 3 : Matrice des distances euclidiennes ---
+# La distance euclidienne mesure la dissimilarité entre deux pays
+# dans le plan factoriel (Dim.1 × Dim.2)
+dist_matrix <- dist(ind_coords, method = "euclidean")
+
+# --- ÉTAPE 4 : Réalisation de la CAH — méthode de Ward D2 ---
+# Ward D2 minimise l'inertie intra-classe à chaque étape de fusion
+# C'est la méthode la plus adaptée pour obtenir des classes compactes et bien séparées
+cah <- hclust(dist_matrix, method = "ward.D2")
+
+# --- ÉTAPE 5 : Choix du nombre de classes ---
+
+# 5a. Indices de niveau : les hauteurs de fusion de la CAH (inversées)
+# Un grand saut entre deux étapes successives indique le bon nombre de classes
+indices_niveau <- rev(cah$height)
+etapes         <- seq_along(indices_niveau)
+
+# 5b. Sauts d'inertie : hauteurs triées par ordre décroissant
+# On repère visuellement le coude (grand saut) pour choisir k
+inertie <- sort(cah$height, decreasing = TRUE)
+
+# 5c. Coefficient de silhouette pour k allant de 2 à 10
+# La silhouette mesure la qualité du clustering :
+# proche de 1 = individu bien classé
+# proche de 0 = individu en frontière entre deux classes
+# proche de -1 = individu mal classé
+range_k           <- 2:10
+silhouette_scores <- numeric(length(range_k))
+
+for (k in range_k) {
+  clusters_k               <- cutree(cah, k)         # Découper l'arbre en k clusters
+  sil                      <- silhouette(clusters_k, dist_matrix)  # Silhouette
+  silhouette_scores[k - 1] <- mean(sil[, 3])         # Score moyen
+}
+
+# k optimal = celui qui maximise la silhouette moyenne
+k_optimal <- range_k[which.max(silhouette_scores)]
+
+# --- ÉTAPE 6 : Découpage final du dendrogramme en k_optimal classes ---
+clusters <- cutree(cah, k = k_optimal)
+
+# --- ÉTAPE 7 : HCPC — Visualisation de la CAH sur les composantes principales ---
+# HCPC (FactoMineR) intègre la CAH sur les résultats ACP directement
+# nb.clust = k_optimal : on fixe le nombre de classes déterminé ci-dessus
+hcpc <- HCPC(
+  res_acp,
+  graph    = FALSE,       # Graphiques gérés manuellement
+  metric   = "euclidean", # Distance euclidienne
+  method   = "ward",      # Critère de Ward
+  nb.clust = k_optimal,   # Nombre de classes fixé
+  min      = 3,           # Minimum de classes à tester
+  iter.max = 10           # Nombre max d'itérations de consolidation
+)
+
+# --- ÉTAPE 8 : Récupération des résultats ---
+# hcpc$data.clust : dataframe original enrichi d'une colonne "clust"
+data_cluster <- hcpc$data.clust
+
+# Effectif par cluster
+nombre_pays <- data_cluster %>%
+  group_by(clust) %>%
+  summarise(Nombre = n(), .groups = "drop")
+
+# Moyennes intra-cluster pour chaque variable originale
+moyennes_intra <- data_cluster %>%
+  group_by(clust) %>%
+  summarise(across(where(is.numeric), mean, na.rm = TRUE), .groups = "drop")
+
+# --- ÉTAPE 9 : Calcul des parangons ---
+# Le parangon d'un cluster = le pays le plus proche du centroïde de son groupe
+# On travaille dans l'espace des 2 composantes principales
+
+data_para <- cbind(
+  data_quant,
+  clust  = as.numeric(hcpc$data.clust$clust),
+  res_acp$ind$coord[, 1:2]
+)
+
+# Centroïdes dans le plan factoriel
+centroides <- data_para %>%
+  group_by(clust) %>%
+  summarise(across(c(Dim.1, Dim.2), mean, na.rm = TRUE), .groups = "drop")
+
+# Distance euclidienne entre un individu et son centroïde
+distance_euclidienne <- function(ligne, centroide) {
+  sum((ligne - centroide)^2, na.rm = TRUE)
+}
+
+# Pour chaque pays, calcul de la distance à son centroïde → parangon = distance min
+parangons_df <- data_para %>%
+  rowwise() %>%
+  mutate(
+    dist_centro = distance_euclidienne(
+      c(Dim.1, Dim.2),
+      as.numeric(centroides[centroides$clust == clust, c("Dim.1","Dim.2")])
+    )
+  ) %>%
+  group_by(clust) %>%
+  slice_min(order_by = dist_centro, n = 1) %>%
+  ungroup() %>%
+  mutate(Pays = rownames(data_quant)[match(Dim.1, res_acp$ind$coord[,1])])
+
+parangons_df <- parangons_df[, c("Pays", "clust", "dist_centro")]
+
+# --- ÉTAPE 10 : Assemblage du dataframe final avec l'IDES et les labels ---
+df_cah <- data.frame(
+  Pays       = rownames(data_cluster),
+  IDES       = round(IC_norm[rownames(data_cluster)], 4),
+  Classe_CAH = data_cluster$clust,
+  Continent  = continent[rownames(data_cluster)]
+) %>% arrange(IDES)
+
+# Labellisation des clusters par ordre croissant d'IDES moyen
+# (le cluster avec le plus faible IDES moyen = pays les moins développés)
+# Labels adaptés au nombre de classes retenu (k = 3 dans ce projet)
+if (k_optimal == 3) {
+  labels_bank <- c(
+    "Pays à économie agricole et faible développement",
+    "Pays en développement et à économie tertiaire",
+    "Pays développés à économie de services"
+  )
+} else {
+  labels_bank <- c(
+    "Pays à économie agricole et faible développement",
+    "Pays en développement et à économie tertiaire",
+    "Pays émergents et en transition économique",
+    "Pays développés et avancés",
+    "Pays très développés"
+  )[1:k_optimal]
+}
+
+# Calcul de l'IDES moyen par numéro de cluster
+ides_moyen_par_cluster <- df_cah %>%
+  group_by(Classe_CAH) %>%
+  summarise(IDES_moyen = mean(IDES, na.rm = TRUE), .groups = "drop") %>%
+  arrange(IDES_moyen) %>%                      # Tri par IDES moyen croissant
+  mutate(Classe_label = labels_bank)           # Attribution des labels dans cet ordre
+
+# Jointure pour ajouter le label correct à chaque pays
+df_cah <- df_cah %>%
+  left_join(ides_moyen_par_cluster[, c("Classe_CAH", "Classe_label")],
+            by = "Classe_CAH")
+
+# Objet df_kmeans = df_cah renommé pour compatibilité avec le chunk AFD (Q5)
+df_kmeans <- df_cah %>%
+  rename(Classe_KM = Classe_CAH, Classe_label_km = Classe_label)
+
+# ============================================================
+# MÉTHODE 2 : K-MEANS (consolidation / comparaison avec la CAH)
+# ============================================================
+
+# Le K-means est appliqué sur les mêmes coordonnées ACP (2 axes standardisés)
+# avec le même k_optimal que la CAH, pour vérifier la stabilité des classes
+# nstart = 25 : 25 initialisations aléatoires → on garde la meilleure partition
+# set.seed(42) : assure la reproductibilité des résultats
+set.seed(42)
+km_result <- kmeans(
+  ind_coords,         # Coordonnées sur les 2 axes ACP standardisés
+  centers  = k_optimal,
+  nstart   = 25,
+  iter.max = 100
+)
+
+# Assemblage du dataframe K-means
+df_km <- data.frame(
+  Pays      = rownames(data_quant),
+  IDES      = round(IC_norm, 4),
+  Classe_KM = as.factor(km_result$cluster),
+  Continent = continent,
+  stringsAsFactors = FALSE
+)
+
+# Labellisation K-means : on ordonne les classes par IDES moyen croissant
+# pour attribuer les mêmes labels que la CAH dans le bon ordre
+labels_km <- labels_bank   # mêmes labels que la CAH
+
+bornes_km <- df_km %>%
+  group_by(Classe_KM) %>%
+  summarise(IDES_moyen = mean(IDES), .groups = "drop") %>%
+  arrange(IDES_moyen) %>%
+  mutate(Label = labels_km)
+
+df_km <- df_km %>%
+  left_join(bornes_km[, c("Classe_KM", "Label")], by = "Classe_KM") %>%
+  rename(Classe_label = Label)
+
+# Statistiques par classe K-means
+stats_km_tab <- df_km %>%
+  group_by(Classe_label) %>%
+  summarise(
+    N          = n(),
+    IDES_min   = round(min(IDES), 3),
+    IDES_max   = round(max(IDES), 3),
+    IDES_moyen = round(mean(IDES), 3),
+    Ecart_type = round(sd(IDES), 3),
+    .groups    = "drop"
+  ) %>% arrange(IDES_moyen)
+
+# Comparaison CAH vs K-means : table de concordance
+# Permet de voir combien de pays sont classés de la même façon par les deux méthodes
+concordance <- table(
+  CAH    = df_cah$Classe_CAH[match(df_km$Pays, df_cah$Pays)],
+  KMeans = df_km$Classe_KM
+)
+
+# Taux de concordance global entre CAH et K-means
+taux_concordance <- round(sum(diag(concordance)) / sum(concordance) * 100, 1)
+```
+
+```{r afd, include=FALSE}
+# ============================================================
+# QUESTION 5 — ANALYSE FACTORIELLE DISCRIMINANTE (AFD)
+# ============================================================
+
+# --- Préparation du dataframe pour l'AFD ---
+# Variables explicatives : les 14 variables quantitatives standardisées
+# Variable superviseur   : les classes obtenues par K-means (Question 4)
+
+df_afd <- as.data.frame(scale(data_quant))
+
+# make.names() renomme automatiquement les colonnes avec caractères spéciaux
+# (espaces, %, /, &) qui posent problème dans la formule lda()
+colnames(df_afd) <- make.names(colnames(df_afd))
+
+# Ajout de la variable classe (superviseur) = classes issues de la CAH (Question 4)
+df_afd$Classe <- df_cah$Classe_CAH[match(rownames(data_quant), df_cah$Pays)]
+df_afd$Classe <- as.factor(df_afd$Classe)
+
+# --- Division en échantillons d'entraînement (80%) et de test (20%) ---
+# createDataPartition assure une répartition proportionnelle des classes
+set.seed(42)
+train_idx <- createDataPartition(df_afd$Classe, p = 0.8, list = FALSE)
+training  <- df_afd[train_idx, ]
+testing   <- df_afd[-train_idx, ]
+
+# --- Réalisation de l'AFD (Linear Discriminant Analysis) ---
+# Formule : Classe ~ . signifie "expliquer Classe par toutes les autres variables"
+lda_model <- lda(Classe ~ ., data = training)
+
+# --- Pouvoir discriminant des axes ---
+# svd = valeurs singulières ; svd^2 = valeurs propres de la matrice discriminante
+prop_disc <- lda_model$svd^2 / sum(lda_model$svd^2)
+
+# --- Prédiction sur l'échantillon test ---
+pred_test <- predict(lda_model, newdata = testing)
+
+# Matrice de confusion : lignes = classes réelles, colonnes = classes prédites
+conf_mat <- table(
+  Réel   = testing$Classe,
+  Prédit = pred_test$class
+)
+
+# Calcul du taux de bien classés (TBC) et du taux d'erreur (TEC)
+tbc_test <- round(sum(diag(conf_mat)) / sum(conf_mat) * 100, 1)
+tec_test <- round(100 - tbc_test, 1)
+
+# --- Validation croisée Leave-One-Out (LOO) ---
+# CV = TRUE : chaque observation est successivement exclue puis prédite
+lda_cv   <- lda(Classe ~ ., data = df_afd, CV = TRUE)
+conf_cv  <- table(Réel = df_afd$Classe, Prédit = lda_cv$class)
+tbc_cv   <- round(sum(diag(conf_cv)) / sum(conf_cv) * 100, 1)
+tec_cv   <- round(100 - tbc_cv, 1)
+```
+
+---
+
+\newpage
+
+# Présentation des données
+
+Le jeu de données décrit **`r nrow(data_quant)` pays** à l'aide de **`r ncol(data_quant)` variables quantitatives** économiques et démographiques. Le tableau ci-dessous présente la description de chacune de ces variables. La variable `Continent` est conservée comme variable qualitative illustrative et ne participe pas aux calculs.
+
+```{r tab-variables,include=afficher} 
+# Tableau descriptif des variables
+tab_var <- data.frame(
+  Variable = colnames(data_quant),
+  Description = c(
+    "Taux de croissance du PIB par habitant (%)",
+    "Valeur ajoutée de l'agriculture (% du PIB)",
+    "Exportations de biens & services (% du PIB)",
+    "Accès à l'eau potable (% de la population)",
+    "Valeur ajoutée de l'industrie (% du PIB)",
+    "Téléphones mobiles pour 100 habitants",
+    "Taux de mortalité infantile (pour 1 000 naissances)",
+    "Ordinateurs pour 100 personnes",
+    "Part de la population âgée de 0 à 14 ans (%)",
+    "Part de la population âgée de 65 ans et plus (%)",
+    "Part de la population vivant en milieu rural (%)",
+    "Valeur ajoutée des services (% du PIB)",
+    "Taux de croissance démographique (%)",
+    "Utilisateurs d'Internet pour 100 habitants"
+  )
+)
+kable(tab_var,
+      caption   = "Description des 14 variables quantitatives",
+      col.names = c("Variable", "Description"),
+      align     = c("l", "l"))
+```
+
+# Question 1 — Analyse factorielle et justification des deux premières dimensions
+
+## Méthode retenue : ACP
+
+L'**Analyse en Composantes Principales (ACP)** est la méthode d'analyse factorielle retenue pour ce jeu de données. Ce choix est justifié par trois arguments principaux :
+
+- **Nature des variables** : les 14 variables explicatives sont toutes **quantitatives continues**, condition nécessaire à l'application de l'ACP ;
+- **Hétérogénéité des échelles** : les variables sont exprimées dans des unités différentes (%, taux, valeurs absolues) — la standardisation (`scale.unit = TRUE`) permet d'attribuer un poids égal à chaque variable ;
+- **Objectif de synthèse** : l'ACP construit des **combinaisons linéaires orthogonales** (composantes principales) qui maximisent la variance expliquée à chaque étape, permettant ainsi une réduction optimale de la dimensionnalité.
+
+## Valeurs propres et choix des axes
+
+```{r tab-vp,include=afficher}
+# Tableau des 5 premières valeurs propres
+eig_tab <- data.frame(
+  Dimension     = paste0("Dim.", 1:5),
+  Valeur_propre = round(res_acp$eig[1:5, 1], 3),
+  Variance_pct  = paste0(round(res_acp$eig[1:5, 2], 1), " %"),
+  Cumul_pct     = paste0(round(res_acp$eig[1:5, 3], 1), " %")
+)
+kable(eig_tab,
+      caption   = "Valeurs propres et variance expliquée par dimension",
+      col.names = c("Dimension", "Valeur propre (λ)", "Variance (%)", "Cumul (%)"),
+      align     = c("l","c","c","c"))
+```
+
+Trois critères convergent unanimement vers le choix des **deux premières dimensions** :
+
+- **Critère de Kaiser** : seules Dim.1 ($\lambda_1$ = `r round(lambda1, 2)`) et Dim.2 ($\lambda_2$ = `r round(lambda2, 2)`) ont une valeur propre supérieure à 1 ; la Dim.3 ($\lambda_3$ = `r round(res_acp$eig[3,1], 2)`) est inférieure à 1 et donc exclue ;
+- **Taux d'inertie cumulé** : les deux premiers axes expliquent conjointement **`r var_cumul`%** de la variance totale, seuil satisfaisant pour des données socio-économiques complexes ;
+- **Règle du coude** : l'éboulis ci-dessous présente une rupture nette après la Dim.2, les axes suivants n'apportant qu'une information marginale.
+
+```{r fig-eig, fig.cap="Éboulis des valeurs propres de l'ACP", fig.height=2.8, include=afficher}
+fviz_eig(res_acp,
+         addlabels  = TRUE,
+         ylim       = c(0, 65),
+         barfill    = "steelblue",
+         barcolor   = "black",
+         linecolor  = "red",
+         main       = "",
+         xlab       = "Dimensions",
+         ylab       = "% de variance expliquée")
+```
+
+## Interprétation des deux axes retenus
+
+```{r tab-axes, include=afficher}
+# Tableau d'interprétation des axes
+tab_axes <- data.frame(
+  Axe = c(
+    paste0("Dim.1 — Développement socio-économique (", var_axe1, "%)"),
+    paste0("Dim.2 — Structure économique (", var_axe2, "%)")
+  ),
+  Pole_pos = c(
+    "Nb ordi/pers, Inter utilisateurs, Tel mob, VA ser., Pop 65+, Eau potable",
+    "VA ind (% PIB), Exp B&S (% PIB), Croi PIB/hab"
+  ),
+  Pole_neg = c(
+    "TMI, Pop 0-14 ans, VA agri (% PIB), Pop rurale, Croi pop",
+    "VA ser. (% PIB)"
+  )
+)
+kable(tab_axes,
+      caption   = "Interprétation des deux axes factoriels retenus",
+      col.names = c("Axe", "Pôle positif (+)", "Pôle négatif (−)"),
+      align     = c("l","l","l"))
+```
+
+Le premier axe (**Dimension 1, 52,9 %**) définit le niveau de **développement socio-économique**. Son **pôle positif** regroupe les pays dotés d'une forte pénétration technologique (ordinateurs, internet), d'une population âgée et d'un accès généralisé aux services de base, tandis que **son pôle négatif** identifie les pays marqués par une économie agricole, une population jeune et rurale, ainsi qu'une mortalité infantile élevée.
+
+\newpage
+
+La **Dimension 2 (12,6 %)** traduit **la structure économique** des nations. Elle oppose ***les pays à économie industrielle et exportatrice*** à des ***pays à économie tertiaire dominante***. La projection des variables dans ce plan factoriel permet ainsi de distinguer clairement les profils de développement selon leur maturité technologique et leur spécialisation productive.
+
+```{r fig-cercle, fig.cap="Cercle des corrélations — Plan factoriel Dim.1 × Dim.2", fig.height=3.2, include=afficher}
+fviz_pca_var(res_acp,
+             col.var       = "contrib",
+             gradient.cols = c("#00AFBB", "#E7B800", "#FC4E07"),
+             repel         = TRUE,
+             title         = "",
+             legend.title  = "Contribution")
+```
+
+
+# Question 2 — Construction de l'indice composite
+
+## Démarche méthodologique
+
+L'indice composite est calculé en **quatre étapes** à partir des résultats de l'ACP, conformément à la méthode fournie par l'enseignant (avec $\beta = 1$) :
+
+**Étape 1 — Normalisation min-max** de chaque variable originale :
+$$I^i_k = \frac{x_{ik} - \min(x_k)}{\max(x_k) - \min(x_k)} \in [0,1]$$
+
+**Étape 2 — Indices élémentaires** par dimension ($\alpha \in \{1,2\}$) :
+$$I^i_\alpha = \sum_{k=1}^{14} \omega_{\alpha k} \cdot I^i_k \quad \text{où } \omega_{\alpha k} = \frac{\text{contrib}(\alpha,k)}{\sum_k \text{contrib}(\alpha,k)}$$
+
+**Étape 3 — Indice brut** ($\beta = 1$ : moyenne pondérée simple) :
+$$IC^i_{brut} = w_1 \cdot I^i_1 + w_2 \cdot I^i_2 \quad \text{avec } w_\alpha = \frac{\lambda_\alpha}{\lambda_1 + \lambda_2}$$
+
+**Étape 4 — Normalisation finale** dans $[0,1]$ :
+$$\text{IDES}^i = \frac{IC^i_{brut} - \min(IC_{brut})}{\max(IC_{brut}) - \min(IC_{brut})}$$
+
+## Poids des dimensions
+
+```{r tab-poids, include=afficher}
+tab_poids <- data.frame(
+  Dimension = c("Dimension 1 — Développement socio-éco.", "Dimension 2 — Structure économique"),
+  Lambda    = round(c(lambda1, lambda2), 3),
+  Variance  = paste0(c(var_axe1, var_axe2), " %"),
+  Poids     = paste0(round(c(w1, w2) * 100, 1), " %")
+)
+kable(tab_poids,
+      caption   = "Poids des deux dimensions dans le calcul de l'IDES",
+      col.names = c("Dimension", "λ (valeur propre)", "Variance expl.", "Poids (w)"),
+      align     = c("l","c","c","c"))
+```
+
+L'IDES synthétise **65,5 %** de l'information totale. La **Dimension 1 (Développement socio-économique)** est prépondérante avec un poids de **80,8 %** dans le calcul final. La **Dimension 2 (Structure économique)** complète l'indice avec un poids de **19,2 %**. Cette répartition permet de privilégier le niveau de développement global tout en intégrant les spécificités économiques des pays. L'indice s'écrit numériquement :
+
+$$\text{IDES}^i = \textbf{0.808} \times I_1^i + \textbf{0.192} \times I_2^i$$
+
+La Dimension 1 reçoit le poids dominant (80.8%) conformément à sa plus grande part de variance expliquée.
+
+\newpage
+
+## Résultats : classement des pays 
+
+```{r tab-top-bottom, include=afficher}
+top5    <- head(resultats[, c("Pays","IDES","Continent")], 5)
+bottom5 <- tail(resultats[, c("Pays","IDES","Continent")], 5)
+top5$Position    <- paste0("Top ", 1:5)
+bottom5$Position <- paste0("Bottom ", (nrow(resultats)-4):nrow(resultats))
+tb <- rbind(top5, bottom5)[, c("Position","Pays","IDES","Continent")]
+kable(tb,
+      caption   = "Top 5 et Bottom 5 des pays selon l'IDES",
+      col.names = c("Position", "Pays", "IDES", "Continent"),
+      row.names = FALSE,
+      align     = c("l","l","c","l"))
+```
+
+```{r fig-boxplot-continent, fig.cap="Distribution de l'IDES par continent", fig.height=3, include=afficher}
+ggplot(resultats, aes(x = reorder(Continent, IDES, median),
+                      y = IDES, fill = Continent)) +
+  geom_boxplot(alpha = 0.75, show.legend = FALSE, outlier.size = 1) +
+  stat_summary(fun = mean, geom = "point", shape = 18,
+               size = 2, color = "black") +
+  labs(x = "Continent", y = "IDES normalisé",
+       caption = "Le losange noir représente la moyenne") +
+  theme_minimal(base_size = 9) +
+  theme(axis.text.x = element_text(angle = 25, hjust = 1))
+```
+
+L'IDES s'étale sur l'intégralité de la plage [0, 1], illustrant des contrastes saisissants entre la **Suède** (score maximal de **1,000**) et le **Niger** (score minimal de **0,000**). Les pays les mieux classés, tels que le **Luxembourg** (**0,966**), la **Suisse** (**0,940**), le **Danemark** (**0,934**) et **Singapore** (**0,932**) se distinguent par une forte pénétration technologique et une économie de services, tandis que les nations en bas de classement, comme le **Burundi** (**0,083**), le **Mali** (**0,080**), la **Centrafrique** (**0,071**) et l'**Éthiopie** (**0,040**), restent marquées par une économie agricole et un accès limité aux infrastructures. Cette distribution révèle une fracture géographique nette : **l'Europe occidentale** concentre les indices les plus élevés et **l'Afrique subsaharienne** les plus faibles, là où **l'Asie** et **l'Amérique latine** affichent une plus grande hétérogénéité interne.
+
+
+# Question 3 — Définition formelle et interprétation de l'IDES
+
+## Définition formelle
+
+L'**IDES (Indice de Développement Économique et Social)** est un indice composite normalisé défini pour chaque pays $i$ par :
+
+$$\boxed{ \text{IDES}^i = \text{normalise}\!\left(\, \frac{\lambda_1}{\lambda_1+\lambda_2} \cdot \sum_{k=1}^{14}\omega_{1k}\,I^i_k \;+\; \frac{\lambda_2}{\lambda_1+\lambda_2} \cdot \sum_{k=1}^{14}\omega_{2k}\,I^i_k \,\right) }$$
+
+où $I^i_k = \dfrac{x_{ik}-\min x_k}{\max x_k - \min x_k}$ est la valeur normalisée de la variable $k$ pour le pays $i$, $\omega_{\alpha k}$ est la contribution proportionnelle de la variable $k$ à la dimension $\alpha$, et $\lambda_\alpha$ est la valeur propre associée à la dimension $\alpha$.
+
+## Propriétés et interprétation
+
+L'Indice de Développement Économique et Social **(IDES)** repose sur quatre propriétés fondamentales qui garantissent sa fiabilité statistique : il est **normalisé** (compris entre 0 et 1), **pondéré** par les valeurs propres de l'ACP, **multidimensionnel** car il synthétise 14 indicateurs, et **parcimonieux** en préservant `r var_cumul`% de l'information totale.
+
+Pour interpréter les résultats, la grille de lecture suivante est appliquée :
+
+- **Niveau Très Élevé (IDES entre 0,75 et 1) :** Ce score identifie les **pays très développés**. Ils se distinguent par une économie de services dominante, une forte pénétration technologique et une population plus âgée.
+- **Niveau Élevé (IDES entre 0,50 et 0,75) :** Cette plage correspond aux **pays développés ou émergents avancés**, affichant des structures socio-économiques matures.
+
+\newpage
+
+- **Niveau Intermédiaire (IDES entre 0,25 et 0,50) :** Ce segment regroupe les **pays en développement intermédiaire**, présentant des caractéristiques de transition économique.
+- **Niveau Faible (IDES entre 0 et 0,25) :** Ce score désigne les **pays peu développés**. Leur profil reste marqué par une économie agricole, une population jeune et rurale, ainsi qu'un accès limité aux services essentiels.
+
+
+```{r tab-lecture, include=afficher}
+# Grille de lecture basée sur la distribution réelle de l'IDES
+# Les seuils sont calculés empiriquement à partir des quartiles
+q1 <- round(quantile(IC_norm, 0.25), 2)
+q2 <- round(quantile(IC_norm, 0.50), 2)
+q3 <- round(quantile(IC_norm, 0.75), 2)
+
+tab_lec <- data.frame(
+  Valeur = c(
+    paste0("IDES ∈ [", q3, " ; 1]"),
+    paste0("IDES ∈ [", q2, " ; ", q3, "["),
+    paste0("IDES ∈ [", q1, " ; ", q2, "["),
+    paste0("IDES ∈ [0 ; ", q1, "[")
+  ),
+  Profil = c(
+    "Pays très développés : forte pénétration technologique, population âgée, économie de services",
+    "Pays développés ou émergents avancés : accès aux technologies, secteur tertiaire dominant",
+    "Pays en développement intermédiaire : économie mixte, accès partiel aux services",
+    "Pays peu développés : économie agricole, population jeune et rurale, accès limité aux services"
+  )
+)
+kable(tab_lec,
+      caption   = "Grille de lecture de l'IDES (seuils empiriques basés sur les quartiles)",
+      col.names = c("Plage de l'IDES", "Profil du pays"),
+      align     = c("c","l"))
+```
+
+# Question 4 — Classification Ascendante Hiérarchique (CAH)
+
+## Démarche
+
+La **Classification Ascendante Hiérarchique (CAH)** est réalisée sur les coordonnées des `r nrow(data_quant)` pays dans le plan factoriel défini par les deux premières composantes principales de l'ACP. La méthode d'agrégation retenue est **Ward D2**, qui minimise l'inertie intra-classe à chaque étape de fusion et produit des groupes compacts et bien séparés.
+
+## Choix du nombre de classes
+
+Trois critères convergents sont utilisés pour déterminer le nombre optimal de classes.
+
+**Diagramme des indices de niveau :** les hauteurs de fusion de la CAH sont représentées par ordre décroissant. Un grand saut entre deux étapes successives indique le nombre optimal de classes.
+
+```{r fig-indices-niveau, fig.cap="Histogramme des indices de niveau", fig.height=2.8, include=afficher}
+barplot(indices_niveau[1:20],
+        names.arg = 1:20,
+        col       = "lightblue",
+        border    = "blue",
+        main      = "",
+        xlab      = "Étapes de fusion",
+        ylab      = "Indice de niveau (Inertie)")
+```
+
+**Sauts d'inertie :** la courbe ci-dessous permet de repérer visuellement le coude — le nombre de classes à partir duquel le gain en inertie devient marginal.
+
+```{r fig-sauts-inertie, fig.cap="Sauts d'inertie de la CAH", fig.height=2.8, include=afficher}
+plot(inertie[1:20], type = "s",
+     xlab = "Nombre de classes", ylab = "Inertie", main = "")
+points(c(3, 4, 5, 6), inertie[c(3, 4, 5, 6)],
+       col = c("green3","red3","blue3","orange"), cex = 2, lwd = 3)
+```
+
+**Coefficient de silhouette :** la silhouette mesure la qualité du clustering pour chaque individu (valeur entre −1 et 1). Plus le coefficient est élevé, meilleur est le découpage.
+
+```{r fig-silhouette, fig.cap="Coefficient de silhouette moyen selon le nombre de classes", fig.height=2.8, include=afficher}
+sil_df <- data.frame(Clusters = range_k, Silhouette = silhouette_scores)
+ggplot(sil_df, aes(x = Clusters, y = Silhouette)) +
+  geom_line(color = "blue", linewidth = 1) +
+  geom_point(color = "red", size = 3) +
+  geom_vline(xintercept = k_optimal, linetype = "dashed",
+             color = "red", linewidth = 0.8) +
+  annotate("text", x = k_optimal + 0.4,
+           y    = min(silhouette_scores) + 0.01,
+           label = paste0("k = ", k_optimal), color = "red", size = 3.5) +
+  labs(x = "Nombre de classes", y = "Coefficient de silhouette moyen") +
+  theme_minimal(base_size = 9)
+```
+
+Les trois critères désignent unanimement **`r k_optimal` classes** comme découpage optimal.
+
+## Dendrogramme
+
+```{r fig-dendro, fig.cap="Dendrogramme de la CAH avec découpage en classes", fig.height=3, include=afficher}
+plot(cah, labels = FALSE, hang = -1, main = "", xlab = "", sub = "")
+rect.hclust(cah, k = k_optimal, border = 2:(k_optimal + 1))
+```
+- **Le découpage du dendrogramme** à ce niveau permet d'identifier trois profils distincts de pays, validant ainsi la capacité de l'indice à discriminer les structures économiques.
+
+## Visualisation des clusters sur les composantes principales
+
+```{r fig-hcpc, fig.cap="Projection des clusters sur le plan factoriel Dim.1 × Dim.2", fig.height=3.2, include=afficher}
+fviz_cluster(hcpc,
+             palette         = "Dark2",
+             show.clust.cent = TRUE,
+             labelsize       = 1,
+             axes            = c(1, 2),
+             main            = "",
+             ggtheme         = theme_minimal(base_size = 9))
+```
+
+## Caractérisation des clusters
+
+```{r tab-effectifs, include=afficher}
+kable(nombre_pays,
+      caption   = "Effectif des pays par cluster",
+      col.names = c("Cluster", "Nombre de pays"),
+      align     = c("c","c"))
+```
+
+```{r tab-classes, include=afficher}
+stats_cah <- df_cah %>%
+  group_by(Classe_label) %>%
+  summarise(
+    N          = n(),
+    IDES_min   = round(min(IDES), 3),
+    IDES_max   = round(max(IDES), 3),
+    IDES_moyen = round(mean(IDES), 3),
+    Ecart_type = round(sd(IDES), 3),
+    .groups    = "drop"
+  ) %>% arrange(IDES_moyen)
+
+kable(stats_cah,
+      caption   = "Statistiques de l'IDES par cluster (CAH)",
+      col.names = c("Cluster", "N", "Min", "Max", "Moyenne", "Écart-type"),
+      align     = c("l","c","c","c","c","c"))
+```
+
+\newpage
+
+## Labellisation des clusters
+
+```{r label-affichage, results='asis', eval=(k_optimal >= 4),}
+cat("- **Cluster 4 — Pays développés et avancés** : forte pénétration technologique, population âgée, économie dominée par les services.")
+```
+
+```{r fig-classes, fig.cap="Distribution de l'IDES par cluster — CAH", fig.height=3, include=afficher}
+ggplot(df_cah, aes(x = reorder(Classe_label, IDES, median),
+                   y = IDES, fill = Classe_label)) +
+  geom_boxplot(alpha = 0.75, show.legend = FALSE, outlier.size = 1) +
+  stat_summary(fun = mean, geom = "point", shape = 18,
+               size = 2.5, color = "black") +
+  labs(x = "", y = "IDES normalisé",
+       caption = "Le losange noir représente la moyenne du cluster") +
+  theme_minimal(base_size = 8) +
+  theme(axis.text.x = element_text(angle = 20, hjust = 1))
+```
+
+La caractérisation des **`r k_optimal` groupes** issus de **la Classification Ascendante Hiérarchique (CAH)** permet de valider la pertinence de l'indice composite par une analyse statistique et thématique approfondie :
+
+- **Cluster 1 — Pays à économie agricole et faible développement :** Ce groupe rassemble **37 pays** présentant les scores les plus bas de l'échantillon, avec **un indice moyen de 0,173 (Écart-type : 0,073)** et des valeurs comprises entre **0,000** et **0,294**. Sur le plan structurel, ces pays se caractérisent par une **population jeune** et **majoritairement rurale**, une **forte dépendance** au **secteur agricole** et un **accès très limité** aux **services de base** ainsi qu'aux **nouvelles technologies**.
+
+- **Cluster 2 — Pays en développement et à économie tertiaire :** Il s'agit du cluster le plus important avec **61 pays**, affichant un **indice moyen intermédiaire de 0,478** (**Écart-type : 0,098**) pour des scores allant de **0,323** à **0,700**. Ces nations marquent une transition économique où la dépendance agricole est moins prononcée au profit d'un secteur tertiaire en croissance, bien que l'accès généralisé aux services publics reste un défi à relever.
+
+- **Cluster 3 — Pays développés à économie de services :** Ce groupe de **29 pays** représente l'élite de l'échantillon avec **l'indice le plus élevé**, atteignant une **moyenne de 0,870** (**Écart-type : 0,067**) et des scores s'étalant de **0,734** à **1,000**. Ces économies se distinguent par une **forte pénétration technologique** (ordinateurs, Internet), une **population plus âgée** et un accès quasi universel aux **infrastructures modernes** et à **l'eau potable**.
+
+
+
+# Question 4 (suite) — Classification K-means
+
+## Démarche
+
+Le **K-means** est appliqué sur les mêmes coordonnées ACP (2 axes standardisés) avec le même nombre de classes $k = `r k_optimal`$ que la CAH. Cette méthode itérative assigne chaque pays au centroïde le plus proche et recalcule les centroïdes jusqu'à convergence. Avec `nstart = 25` initialisations aléatoires et `set.seed(42)`, les résultats sont stables et reproductibles.
+
+\newpage
+
+## Caractérisation des classes K-means
+
+```{r tab-km-classes, include=afficher}
+kable(stats_km_tab,
+      caption   = "Statistiques de l'IDES par classe — K-means",
+      col.names = c("Classe", "N", "Min", "Max", "Moyenne", "Écart-type"),
+      align     = c("l","c","c","c","c","c"))
+```
+
+```{r fig-km-classes, fig.cap="Distribution de l'IDES par classe — K-means", fig.height=3, include=afficher}
+ggplot(df_km, aes(x = reorder(Classe_label, IDES, median),
+                  y = IDES, fill = Classe_label)) +
+  geom_boxplot(alpha = 0.75, show.legend = FALSE, outlier.size = 1) +
+  stat_summary(fun = mean, geom = "point", shape = 18,
+               size = 2.5, color = "black") +
+  labs(x = "", y = "IDES normalisé",
+       caption = "Le losange noir représente la moyenne de la classe") +
+  theme_minimal(base_size = 8) +
+  theme(axis.text.x = element_text(angle = 20, hjust = 1))
+```
+
+
+## Concordance CAH / K-means
+
+La table de concordance ci-dessous compare les classifications obtenues par les deux méthodes. Un taux de concordance élevé confirme la stabilité et la robustesse du découpage.
+
+```{r tab-concordance, include=afficher}
+kable(concordance,
+      caption = paste0("Table de concordance CAH vs K-means — Taux de concordance global : ",
+                       taux_concordance, " %"))
+```
+
+Les deux méthodes produisent un taux de concordance de **`r taux_concordance`%**, ce qui confirme que le découpage en `r k_optimal` classes est **robuste et stable**, indépendamment de la méthode utilisée.
+
+# Question 5 — Validation par l'Analyse Factorielle Discriminante (AFD)
+
+## Principe et mise en œuvre
+
+L'**AFD** est une méthode supervisée qui cherche les combinaisons linéaires des 14 variables originales maximisant la séparation entre les `r k_optimal` classes issues du **(CAH)**. Elle permet de valider statistiquement la qualité du découpage obtenu. L'échantillon est divisé en **80% entraînement / 20% test** (split stratifié), et une validation croisée **Leave-One-Out** complète l'analyse.
+
+## Pouvoir discriminant des axes
+
+```{r tab-pouvoir, include=afficher}
+tab_ld <- data.frame(
+  Axe     = paste0("LD", seq_along(prop_disc)),
+  Pouvoir = paste0(round(prop_disc * 100, 1), " %"),
+  Cumul   = paste0(round(cumsum(prop_disc) * 100, 1), " %")
+)
+kable(tab_ld,
+      caption   = "Pouvoir discriminant des axes de l'AFD",
+      col.names = c("Axe discriminant", "Pouvoir discriminant", "Cumul"),
+      align     = c("l","c","c"))
+```
+
+L'**AFD** montre que la séparation des classes repose sur deux axes. Le premier axe (**LD1**) est prédominant avec **79,5 %** du pouvoir discriminant, indiquant une direction majeure de séparation. Le second axe (**LD2**) complète l'analyse avec **20,5 %**, permettant ainsi de restituer **100 %** de la distinction entre les trois groupes.
+
+## Projection dans l'espace discriminant
+
+```{r fig-lda, fig.cap="Projection des pays sur le plan discriminant (LD1 × LD2)", fig.height=3, include=afficher}
+lda_proj <- predict(lda_model)
+nb_axes  <- ncol(lda_proj$x)
+
+if (nb_axes >= 2) {
+  lda_df <- data.frame(
+    LD1    = lda_proj$x[, 1],
+    LD2    = lda_proj$x[, 2],
+    Classe = training$Classe
+  )
+  ggplot(lda_df, aes(x = LD1, y = LD2, color = Classe)) +
+    geom_point(size = 1.5, alpha = 0.8) +
+    stat_ellipse(level = 0.90, linewidth = 0.7) +
+    labs(x = paste0("LD1 (", round(prop_disc[1]*100,1), "%)"),
+         y = paste0("LD2 (", round(prop_disc[2]*100,1), "%)"),
+         title = "") +
+    theme_minimal(base_size = 9) +
+    scale_color_brewer(palette = "Set1", name = "Classe")
+} else {
+  lda_df <- data.frame(LD1 = lda_proj$x[, 1], Classe = training$Classe)
+  ggplot(lda_df, aes(x = LD1, fill = Classe, color = Classe)) +
+    geom_density(alpha = 0.4, linewidth = 0.8) +
+    labs(x = paste0("LD1 (", round(prop_disc[1]*100,1), "%)"),
+         y = "Densité", title = "") +
+    theme_minimal(base_size = 9) +
+    scale_fill_brewer(palette = "Set1") +
+    scale_color_brewer(palette = "Set1")
+}
+```
+
+## Matrice de confusion et performances
+
+```{r tab-confusion,include=afficher}
+kable(conf_mat,
+      caption = "Matrice de confusion de l'AFD — Échantillon test (20%)")
+```
+
+```{r tab-perf,include=afficher}
+tab_perf <- data.frame(
+  Methode = c("Échantillon test (80/20)", "Validation croisée LOO"),
+  TBC     = paste0(c(tbc_test, tbc_cv), " %"),
+  TEC     = paste0(c(tec_test, tec_cv), " %")
+)
+kable(tab_perf,
+      caption   = "Synthèse des performances de l'AFD",
+      col.names = c("Méthode de validation", "Taux bien classés (TBC)", "Taux d'erreur (TEC)"),
+      align     = c("l","c","c"))
+```
+
+***L'AFD*** présente un excellent pouvoir discriminant avec un **taux de 91,7%** **de pays bien classés** sur ***l'échantillon test (80/20)***, ne confondant que deux pays entre des classes adjacentes. Ce résultat est confirmé par ***la validation croisée LOO*** qui atteint **95,3% de bons classements**, confirmant ainsi **la robustesse**, **la fiabilité** et **la pertinence** du découpage en **trois classes** et la pertinence de **l'indice**.
+
+
+## Conclusion générale
+
+L'ensemble de la démarche menée dans ce projet a permis de construire et de valider un **Indice de Développement Économique et Social (IDES)** pour `r nrow(data_quant)` pays, à partir de 14 indicateurs économiques et démographiques. Les principales conclusions sont les suivantes :
+
+- L'**ACP** a identifié deux dimensions principales expliquant **`r var_cumul`%** de la variance totale : l'axe du développement socio-économique (Dim.1, `r var_axe1`%) et l'axe de la structure économique (Dim.2, `r var_axe2`%) ;
+- L'**IDES**, construit comme une moyenne pondérée des indices élémentaires, permet de classer les pays de manière cohérente avec la réalité économique mondiale : les pays d'Europe et d'Amérique du Nord obtiennent les indices les plus élevés, tandis que les pays d'Afrique subsaharienne se retrouvent en bas du classement ;
+- Le **découpage en `r k_optimal` classes** (CAH + K-means) produit des groupes homogènes et bien séparés, confirmés par un coefficient de silhouette optimal ;
+- L'**AFD** valide la robustesse de la classification avec un taux de bien classés de **`r tbc_test`%** (test) et **`r tbc_cv`%** (validation croisée), confirmant que l'IDES capture fidèlement les structures de développement dans les données.
+
+---
+*Rapport rédigé avec R Markdown — `r format(Sys.Date(), "%d %B %Y")`*
+
