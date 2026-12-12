@@ -24,13 +24,13 @@ Normalisation min-max (le sens des variables négatives est inversé) :
 
 $$I_{ik} = \frac{x_{ik} - \min_i x_{ik}}{\max_i x_{ik} - \min_i x_{ik}} \in [0, 1]$$
 
-Indice par axe $\alpha \in \{1, 2\}$, pondéré par les contributions des variables à l'axe :
+Indice par axe $\alpha \in \lbrace 1, 2 \rbrace$, pondéré par les contributions des variables à l'axe :
 
-$$I_{i\alpha} = \sum_{k=1}^{14} \omega_{\alpha k}\, I_{ik} \qquad \text{avec} \qquad \omega_{\alpha k} = \frac{\text{contrib}(\alpha, k)}{\sum_{k'} \text{contrib}(\alpha, k')}$$
+$$I_{i\alpha} = \sum_{k=1}^{14} \omega_{\alpha k}  I_{ik} \qquad \text{avec} \qquad \omega_{\alpha k} = \frac{\text{contrib}(\alpha, k)}{\sum_{l=1}^{14} \text{contrib}(\alpha, l)}$$
 
 Agrégation pondérée par les valeurs propres :
 
-$$IC_i = \frac{\lambda_1}{\lambda_1 + \lambda_2}\, I_{i1} + \frac{\lambda_2}{\lambda_1 + \lambda_2}\, I_{i2} = 0{,}808\, I_{i1} + 0{,}192\, I_{i2}$$
+$$IC_i = \frac{\lambda_1}{\lambda_1 + \lambda_2}  I_{i1} + \frac{\lambda_2}{\lambda_1 + \lambda_2}  I_{i2} = 0{,}808  I_{i1} + 0{,}192  I_{i2}$$
 
 Normalisation finale :
 
@@ -38,7 +38,7 @@ $$\text{IDES}_i = \frac{IC_i - \min_j IC_j}{\max_j IC_j - \min_j IC_j} \in [0, 1
 
 **3. Classification** des pays : CAH (Ward) sur les coordonnées factorielles. Le nombre de classes est choisi par les indices de niveau, les sauts d'inertie et le **coefficient de silhouette** :
 
-$$s(i) = \frac{b(i) - a(i)}{\max\{a(i),\, b(i)\}}$$
+$$s(i) = \frac{b(i) - a(i)}{\max\lbrace a(i),  b(i) \rbrace}$$
 
 où $a(i)$ est la distance moyenne de $i$ aux pays de sa classe et $b(i)$ la distance moyenne à la classe voisine la plus proche. Consolidation par **K-means** (25 initialisations), table de concordance CAH / K-means et parangon de chaque classe.
 

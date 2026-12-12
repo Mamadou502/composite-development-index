@@ -24,13 +24,13 @@ Min-max normalisation (variables with a negative direction are reversed):
 
 $$I_{ik} = \frac{x_{ik} - \min_i x_{ik}}{\max_i x_{ik} - \min_i x_{ik}} \in [0, 1]$$
 
-Index for each axis $\alpha \in \{1, 2\}$, weighted by the contributions of the variables to the axis:
+Index for each axis $\alpha \in \lbrace 1, 2 \rbrace$, weighted by the contributions of the variables to the axis:
 
-$$I_{i\alpha} = \sum_{k=1}^{14} \omega_{\alpha k}\, I_{ik} \qquad \text{with} \qquad \omega_{\alpha k} = \frac{\text{contrib}(\alpha, k)}{\sum_{k'} \text{contrib}(\alpha, k')}$$
+$$I_{i\alpha} = \sum_{k=1}^{14} \omega_{\alpha k}  I_{ik} \qquad \text{with} \qquad \omega_{\alpha k} = \frac{\text{contrib}(\alpha, k)}{\sum_{l=1}^{14} \text{contrib}(\alpha, l)}$$
 
 Aggregation weighted by the eigenvalues:
 
-$$IC_i = \frac{\lambda_1}{\lambda_1 + \lambda_2}\, I_{i1} + \frac{\lambda_2}{\lambda_1 + \lambda_2}\, I_{i2} = 0.808\, I_{i1} + 0.192\, I_{i2}$$
+$$IC_i = \frac{\lambda_1}{\lambda_1 + \lambda_2}  I_{i1} + \frac{\lambda_2}{\lambda_1 + \lambda_2}  I_{i2} = 0.808  I_{i1} + 0.192  I_{i2}$$
 
 Final normalisation:
 
@@ -38,7 +38,7 @@ $$\text{IDES}_i = \frac{IC_i - \min_j IC_j}{\max_j IC_j - \min_j IC_j} \in [0, 1
 
 **3. Clustering** of countries: hierarchical clustering (Ward) on the factor coordinates. The number of clusters is chosen with the level indices, the inertia jumps and the **silhouette coefficient**:
 
-$$s(i) = \frac{b(i) - a(i)}{\max\{a(i),\, b(i)\}}$$
+$$s(i) = \frac{b(i) - a(i)}{\max\lbrace a(i),  b(i) \rbrace}$$
 
 where $a(i)$ is the mean distance from $i$ to the countries of its own cluster and $b(i)$ the mean distance to the nearest other cluster. Consolidation with **K-means** (25 starts), a concordance table between the two methods, and the most typical country of each cluster.
 
